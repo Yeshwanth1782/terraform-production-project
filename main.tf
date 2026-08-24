@@ -2,106 +2,30 @@ provider "aws" {
   region = var.aws_region
 }
 
-resource "aws_vpc" "main" {
-  cidr_block           = var.vpc_cidr
-  enable_dns_support   = true
-  enable_dns_hostnames = true
+module "vpc" {
+  source = "./modules/vpc"
 
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-vpc"
-    }
-  )
+  vpc_cidr           = var.vpc_cidr
+  public_subnet_cidr = var.public_subnet_cidr
+  availability_zone  = var.availability_zone
+  common_tags        = local.common_tags
 }
 
-resource "aws_subnet" "public" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = var.public_subnet_cidr
-  availability_zone       = var.availability_zone
-  map_public_ip_on_launch = true
+module "security_group" {
+  source = "./modules/security-group"
 
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-public-subnet"
-    }
-  )
+  vpc_id           = module.vpc.vpc_id
+  ssh_allowed_cidr = var.ssh_allowed_cidr
+  common_tags      = local.common_tags
 }
 
-resource "aws_internet_gateway" "main" {
-  vpc_id = aws_vpc.main.id
+module "ec2" {
+  source = "./modules/ec2"
 
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-igw"
-    }
-  )
-}
-
-resource "aws_route_table" "public" {
-  vpc_id = aws_vpc.main.id
-
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.main.id
-  }
-
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-public-route-table"
-    }
-  )
-}
-
-resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
-  route_table_id = aws_route_table.public.id
-}
-
-resource "aws_security_group" "ec2" {
-  name        = "terraform-ec2-sg"
-  description = "Security group for Terraform EC2"
-  vpc_id      = aws_vpc.main.id
-
-  ingress {
-    description = "SSH from my IP"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.ssh_allowed_cidr]
-  }
-
-  egress {
-    description = "Allow outbound traffic"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-ec2-sg"
-    }
-  )
-}
-
-resource "aws_instance" "app" {
-  ami                         = data.aws_ami.ubuntu.id
-  instance_type               = var.instance_type
-  subnet_id                   = aws_subnet.public.id
-  vpc_security_group_ids      = [aws_security_group.ec2.id]
-  key_name                    = var.key_name
-  associate_public_ip_address = true
-
-  tags = merge(
-    local.common_tags,
-    {
-      Name = "${local.project_name}-app-server"
-    }
-  )
+  ami_id            = data.aws_ami.ubuntu.id
+  instance_type     = var.instance_type
+  subnet_id         = module.vpc.public_subnet_id
+  security_group_id = module.security_group.security_group_id
+  key_name          = var.key_name
+  common_tags       = local.common_tags
 }
